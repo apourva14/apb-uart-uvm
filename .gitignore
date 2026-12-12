@@ -1,0 +1,23 @@
+# Simulator output
+xcelium.d/
+INCA_libs/
+xrun.*
+csrc/
+simv*
+*.daidir/
+ucli.key
+work/
+transcript
+*.log
+*.wlf
+*.vcd
+*.fsdb
+*.shm/
+cov_work/
+*.ucdb
+*.vdb/
+# Generated
+out/
+# Editor
+.vscode/*
+!.vscode/extensions.json
