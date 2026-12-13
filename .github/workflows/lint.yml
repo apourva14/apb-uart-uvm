@@ -1,9 +1,11 @@
-name: rtl-lint
+name: rtl-lint-and-smoke
 on: [push, pull_request]
 jobs:
   lint:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: sudo apt-get update && sudo apt-get install -y verilator
+      - run: sudo apt-get update && sudo apt-get install -y verilator iverilog
       - run: verilator --lint-only -Wall rtl/*.sv
+      - name: Directed smoke tests (Icarus)
+        run: make -C sim directed

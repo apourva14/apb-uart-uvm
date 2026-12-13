@@ -1,5 +1,7 @@
 # Usage (run inside sim/):
 #   make lint                          # Verilator lint of the RTL (free, runs anywhere)
+#   make directed                      # Icarus directed smoke tests (free, runs anywhere)
+#   make tb_tx_rx SEED=42              # one directed test (writes dump.vcd -> surfer dump.vcd)
 #   make run SIM=xcelium TEST=base_test SEED=1
 #   make run SIM=vcs     TEST=base_test SEED=random
 #   make run SIM=questa  TEST=base_test
@@ -10,8 +12,22 @@ TEST ?= base_test
 SEED ?= 1
 
 lint:
-	verilator --lint-only -Wall ../rtl/*.sv
+	verilator --lint-only -Wall --quiet ../rtl/*.sv
 
+# ---- Directed tests (Icarus, plain SystemVerilog, no UVM) -------------------
+DIRECTED = tb_fifo tb_tx_rx tb_top_smoke
+IVERILOG = iverilog -g2012 -Wall -Wno-timescale -Wno-implicit-dimensions
+
+directed: $(DIRECTED)
+
+tb_fifo:
+	$(IVERILOG) -o $@.out ../tb/directed/$@.sv ../rtl/sync_fifo.sv && vvp -n $@.out +seed=$(SEED)
+tb_tx_rx:
+	$(IVERILOG) -o $@.out ../tb/directed/$@.sv ../rtl/uart_tx.sv ../rtl/uart_rx.sv && vvp -n $@.out +seed=$(SEED)
+tb_top_smoke:
+	$(IVERILOG) -o $@.out ../tb/directed/$@.sv ../rtl/*.sv && vvp -n $@.out +seed=$(SEED)
+
+# ---- UVM (commercial simulators) ---------------------------------------------
 run: run_$(SIM)
 
 run_xcelium:
@@ -33,6 +49,6 @@ run_questa:
 
 clean:
 	rm -rf xcelium.d INCA_libs xrun.* csrc simv* *.daidir ucli.key work \
-	       transcript *.log *.wlf *.vcd *.fsdb cov_work *.ucdb *.vdb waves.shm
+	       transcript *.log *.wlf *.vcd *.fsdb cov_work *.ucdb *.vdb waves.shm *.out
 
-.PHONY: lint run run_xcelium run_vcs run_questa clean
+.PHONY: lint directed $(DIRECTED) run run_xcelium run_vcs run_questa clean
