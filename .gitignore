@@ -11,6 +11,7 @@ transcript
 *.log
 *.wlf
 *.vcd
+*.out
 *.fsdb
 *.shm/
 cov_work/
