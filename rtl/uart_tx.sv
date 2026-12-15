@@ -2,6 +2,7 @@
 // Pops the TX FIFO (first-word fall-through) when it starts a byte, and latches
 // that frame's configuration at the same moment (spec section 4).
 // While the FIFO has data, frames go back-to-back (STOP -> START directly).
+`timescale 1ns/1ps
 module uart_tx (
   input  logic        clk,
   input  logic        rst_n,
@@ -21,7 +22,7 @@ module uart_tx (
   // Serial out and status
   output logic        txd,    // registered, idles high
   output logic        busy,   // a frame is in flight
-  output logic        done    // one-cycle pulse at the end of each frame
+  output logic        done    // 1-cycle pulse: frame finished and FIFO empty (TX going idle)
 );
 
   typedef enum logic [2:0] {IDLE, START, DATA, PARITY, STOP} state_t;
@@ -64,7 +65,6 @@ module uart_tx (
 
       if (fifo_pop) begin
         // Start a frame: latch data and configuration, drive the start bit.
-        if (state == STOP) done <= 1'b1;   // previous frame just ended
         state      <= START;
         txd        <= 1'b0;
         shreg      <= fifo_dout;
@@ -105,7 +105,7 @@ module uart_tx (
               stop2_q <= 1'b1;
             end else begin
               state <= IDLE;
-              done  <= 1'b1;
+              done  <= fifo_empty;
             end
           end
           default: state <= IDLE;
