@@ -3,6 +3,7 @@
 // PREADY is always 1, so the access phase is exactly one cycle: prdata and
 // pslverr are combinational in that cycle, and a DATA read pops the RX FIFO
 // for exactly one cycle.
+`timescale 1ns/1ps
 module uart_regs (
   input  logic        pclk,
   input  logic        presetn,

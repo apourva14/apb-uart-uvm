@@ -1,7 +1,12 @@
-// uart_rx.sv -- receive FSM with input synchronizer and mid-bit sampling.
-//   rxd_async -> 2-flop synchronizer -> falling-edge detect -> wait div/2,
-//   confirm still low (else glitch: back to IDLE) -> sample every div clocks.
-// Checks only the first stop bit and returns to IDLE at its center (spec 3).
+// uart_rx.sv -- receive FSM with mid-bit sampling.
+//   rx_in (already synchronous: sync_2ff output or the loopback path)
+//   -> falling-edge detect -> wait div/2, confirm still low (else glitch: back
+//   to IDLE) -> sample every div clocks (the middle of each bit), LSB first
+//   -> check parity (if enabled) and the stop bit(s).
+// frame_err = any stop bit sampled low (both are checked when two_stop = 1).
+// RX returns to IDLE at the middle of the last stop bit, ready for the next
+// start edge.
+`timescale 1ns/1ps
 module uart_rx (
   input  logic        clk,
   input  logic        rst_n,
@@ -10,37 +15,26 @@ module uart_rx (
   input  logic        enable,
   input  logic        parity_en,
   input  logic        parity_odd,
+  input  logic        two_stop,
   input  logic [15:0] baud_div,
 
-  // Serial in (asynchronous to clk)
-  input  logic        rxd_async,
+  // Serial in: must already be synchronous to clk
+  input  logic        rx_in,
 
   // Received byte: data / parity_err / frame_err are valid while valid = 1
   output logic [7:0]  data,
-  output logic        valid,
+  output logic        valid,       // 1-cycle pulse
   output logic        parity_err,
   output logic        frame_err
 );
 
-  // ---- Synchronizer -------------------------------------------------------
-  // rxd is asynchronous to clk: two flops before any logic uses it, so a
-  // metastable first flop has a full cycle to resolve. Reset to 1 (idle line)
-  // so reset release never looks like a start bit.
-  logic rx_meta, rx_sync, rx_prev;
+  // ---- Falling-edge detect ------------------------------------------------
+  logic rx_prev, fall;
   always_ff @(posedge clk or negedge rst_n) begin
-    if (!rst_n) begin
-      rx_meta <= 1'b1;
-      rx_sync <= 1'b1;
-      rx_prev <= 1'b1;
-    end else begin
-      rx_meta <= rxd_async;
-      rx_sync <= rx_meta;
-      rx_prev <= rx_sync;
-    end
+    if (!rst_n) rx_prev <= 1'b1;
+    else        rx_prev <= rx_in;
   end
-
-  logic fall;
-  assign fall = rx_prev && !rx_sync;
+  assign fall = rx_prev && !rx_in;
 
   // ---- Receive FSM ----------------------------------------------------------
   typedef enum logic [2:0] {IDLE, START, DATA, PARITY, STOP} state_t;
@@ -49,7 +43,9 @@ module uart_rx (
   logic [15:0] div_q, clk_cnt;
   logic [2:0]  bit_cnt;
   logic [7:0]  shreg;
-  logic        par_en_q, par_odd_q, par_err_q;
+  logic        par_en_q, par_odd_q, two_stop_q, par_err_q;
+  logic        stop2_q;      // sampling the second stop bit
+  logic        ferr_q;       // first stop bit was low
 
   logic [15:0] div_clamped, half;
   logic        bit_end, half_end, par_expected;
@@ -69,7 +65,10 @@ module uart_rx (
       shreg      <= '0;
       par_en_q   <= 1'b0;
       par_odd_q  <= 1'b0;
+      two_stop_q <= 1'b0;
       par_err_q  <= 1'b0;
+      stop2_q    <= 1'b0;
+      ferr_q     <= 1'b0;
       data       <= '0;
       valid      <= 1'b0;
       parity_err <= 1'b0;
@@ -79,12 +78,15 @@ module uart_rx (
       case (state)
         IDLE: begin
           if (enable && fall) begin
-            state     <= START;
-            clk_cnt   <= '0;
-            div_q     <= div_clamped;
-            par_en_q  <= parity_en;
-            par_odd_q <= parity_odd;
-            par_err_q <= 1'b0;
+            state      <= START;
+            clk_cnt    <= '0;
+            div_q      <= div_clamped;
+            par_en_q   <= parity_en;
+            par_odd_q  <= parity_odd;
+            two_stop_q <= two_stop;
+            par_err_q  <= 1'b0;
+            stop2_q    <= 1'b0;
+            ferr_q     <= 1'b0;
           end
         end
 
@@ -92,8 +94,8 @@ module uart_rx (
           if (half_end) begin
             clk_cnt <= '0;
             bit_cnt <= '0;
-            if (rx_sync) state <= IDLE;   // high again: glitch, not a start bit
-            else         state <= DATA;
+            if (rx_in) state <= IDLE;   // high again: glitch, not a start bit
+            else       state <= DATA;
           end else begin
             clk_cnt <= clk_cnt + 16'd1;
           end
@@ -102,7 +104,7 @@ module uart_rx (
         DATA: begin
           if (bit_end) begin
             clk_cnt <= '0;
-            shreg   <= {rx_sync, shreg[7:1]};  // LSB first
+            shreg   <= {rx_in, shreg[7:1]};   // LSB first
             if (bit_cnt != 3'd7) bit_cnt <= bit_cnt + 3'd1;
             else if (par_en_q)   state   <= PARITY;
             else                 state   <= STOP;
@@ -114,7 +116,7 @@ module uart_rx (
         PARITY: begin
           if (bit_end) begin
             clk_cnt   <= '0;
-            par_err_q <= (rx_sync != par_expected);
+            par_err_q <= (rx_in != par_expected);
             state     <= STOP;
           end else begin
             clk_cnt <= clk_cnt + 16'd1;
@@ -123,12 +125,17 @@ module uart_rx (
 
         STOP: begin
           if (bit_end) begin
-            clk_cnt    <= '0;
-            data       <= shreg;
-            valid      <= 1'b1;
-            parity_err <= par_en_q && par_err_q;
-            frame_err  <= !rx_sync;            // stop bit sampled low
-            state      <= IDLE;
+            clk_cnt <= '0;
+            if (two_stop_q && !stop2_q) begin
+              stop2_q <= 1'b1;               // first of two stop bits
+              ferr_q  <= !rx_in;
+            end else begin
+              data       <= shreg;
+              valid      <= 1'b1;
+              parity_err <= par_en_q && par_err_q;
+              frame_err  <= ferr_q || !rx_in;  // any stop bit sampled low
+              state      <= IDLE;
+            end
           end else begin
             clk_cnt <= clk_cnt + 16'd1;
           end

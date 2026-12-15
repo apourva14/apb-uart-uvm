@@ -27,8 +27,8 @@ Unused bits read as 0 and ignore writes. Writes to STATUS (read-only) are ignore
 ## 3. Serial behavior
 - Line idles high. Frame: start (0), 8 data bits LSB first, optional parity, 1–2 stop bits (1).
 - Even parity: parity bit = XOR of the data bits (total number of 1s, parity included, is even). Odd parity: its inverse.
-- RX passes `rxd` through a 2-flop synchronizer, detects the start bit's falling edge, confirms it is still low at half a bit period (otherwise it is treated as a glitch and ignored), then samples each bit at its center.
-- RX checks only the **first** stop bit, whatever `two_stop` says (as a 16550 does), and is ready for the next start bit right after it.
+- `rxd` passes through a 2-flop synchronizer (`sync_2ff`) before any logic uses it. In loopback mode RX listens to the TX shifter output directly (it is already synchronous). RX detects the start bit's falling edge, confirms it is still low at half a bit period (otherwise it is treated as a glitch and ignored), then samples each bit at its center.
+- RX checks every stop bit: with `two_stop = 1` it samples both, and `frame_err` is set if either is low. It is ready for the next start edge right after sampling the last stop bit (at its center).
 - A byte with a parity or framing error is **still pushed** into the RX FIFO and the error flag is set.
 - When `enable = 0`: TX does not start new frames, RX does not detect new start bits. A frame already in flight finishes. FIFOs keep their contents, and DATA writes still push into the TX FIFO.
 - TX sends back-to-back frames with no idle time between them while the TX FIFO has data.

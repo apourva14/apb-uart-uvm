@@ -1,5 +1,6 @@
 // File list, relative to sim/. Order matters: RTL, interfaces, package, top.
 +incdir+../tb
+../rtl/sync_2ff.sv
 ../rtl/sync_fifo.sv
 ../rtl/uart_tx.sv
 ../rtl/uart_rx.sv

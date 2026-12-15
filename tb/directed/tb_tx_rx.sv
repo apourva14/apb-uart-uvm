@@ -4,8 +4,8 @@
 //      unchanged, with no error flags and the exact frame length.
 //   2. 20 bytes back-to-back: no idle time between frames.
 //   3. Config changed mid-frame: the frame in flight is unaffected.
-//   4. Injected errors on the line: parity error, framing error, glitch,
-//      break, and enable = 0.
+//   4. Injected errors on the line: parity error, framing error (first or
+//      second stop bit low), glitch, break, and enable = 0.
 // Run: iverilog -g2012 -o txrx.out tb/directed/tb_tx_rx.sv rtl/uart_tx.sv rtl/uart_rx.sv
 //      vvp txrx.out +seed=123
 `timescale 1ns/1ps
@@ -40,8 +40,8 @@ module tb_tx_rx;
   );
 
   uart_rx u_rx (
-    .clk, .rst_n, .enable, .parity_en, .parity_odd, .baud_div,
-    .rxd_async(line),
+    .clk, .rst_n, .enable, .parity_en, .parity_odd, .two_stop, .baud_div,
+    .rx_in(line),
     .data(rx_data), .valid(rx_valid), .parity_err(rx_perr), .frame_err(rx_ferr)
   );
 
@@ -113,7 +113,8 @@ module tb_tx_rx;
 
   // Drive one frame on the line directly (bypasses uart_tx).
   task automatic send_raw(input logic [7:0] b, input bit p_en, input bit p_odd,
-                          input bit flip_parity, input bit stop_val, input int div);
+                          input bit flip_parity, input bit stop_val, input int div,
+                          input bit s2 = 1'b0, input bit stop2_val = 1'b1);
     logic pbit;
     pbit = (p_odd ? ~^b : ^b) ^ flip_parity;
     force_en <= 1'b1;
@@ -125,6 +126,9 @@ module tb_tx_rx;
       force_val <= pbit; repeat (div) @(posedge clk);
     end
     force_val <= stop_val; repeat (div) @(posedge clk);
+    if (s2) begin
+      force_val <= stop2_val; repeat (div) @(posedge clk);
+    end
     force_val <= 1'b1; repeat (div) @(posedge clk);
   endtask
 
@@ -238,6 +242,20 @@ module tb_tx_rx;
     send_raw(8'h81, 1'b0, 1'b0, 1'b0, 1'b1, 8);
     wait_rx(base + 1, 50, "byte after framing error");
     check(got_data[base[7:0]] === 8'h81 && !got_ferr[base[7:0]], "RX recovers after framing error");
+
+    // 4b'. Two stop bits: either one low is a framing error.
+    two_stop = 1'b1;
+    for (int k = 0; k < 3; k++) begin
+      base = n_got;
+      // k=0: both stop bits good; k=1: first low; k=2: second low
+      send_raw(8'hA6 + 8'(k), 1'b0, 1'b0, 1'b0, (k != 1), 8, 1'b1, (k != 2));
+      wait_rx(base + 1, 50, "two-stop byte");
+      check(got_data[base[7:0]] === 8'hA6 + 8'(k) && got_ferr[base[7:0]] === (k != 0),
+            $sformatf("two stop bits, case %0d: frame_err=%0b expected %0b",
+                      k, got_ferr[base[7:0]], (k != 0)));
+    end
+    two_stop = 1'b0;
+    force_val <= 1'b1; repeat (16) @(posedge clk);
 
     // 4c. Glitches shorter than half a bit are ignored.
     base = n_got;

@@ -1,9 +1,12 @@
 // apb_uart.sv -- APB3 UART (design under test). Top level: wiring + loopback mux.
 // Spec: docs/spec.md
 //
-//   APB -> uart_regs --push--> sync_fifo (TX) --> uart_tx --+--> txd (1 in loopback)
-//              |      <--pop-- sync_fifo (RX) <-- uart_rx <-+-- rxd / loopback mux
+//   APB -> uart_regs --push--> sync_fifo (TX) --> uart_tx --+------------> txd (1 in loopback)
+//              |      <--pop-- sync_fifo (RX) <-- uart_rx <-- loopback mux
+//              |                                                +-- tx line (loopback = 1)
+//              |                                                +-- sync_2ff <-- rxd (loopback = 0)
 //              +--> INT_STATUS / INT_EN --> irq
+`timescale 1ns/1ps
 module apb_uart #(
   parameter int FIFO_DEPTH = 16
 ) (
@@ -41,7 +44,7 @@ module apb_uart #(
 
   // RX path
   logic       rx_push, rx_pop, rx_full, rx_empty, rx_valid, rx_parity_err, rx_frame_err;
-  logic       rx_line;
+  logic       rxd_sync, rx_in;
   logic [7:0] rx_data, rx_dout;
   logic [CW-1:0] rx_count;
 
@@ -75,14 +78,20 @@ module apb_uart #(
     .txd(tx_serial), .busy(tx_busy), .done(tx_done_pulse)
   );
 
-  // Loopback: RX listens to the TX shifter; the external line stays idle.
-  assign rx_line = loopback ? tx_serial : rxd;
-  assign txd     = loopback ? 1'b1      : tx_serial;
+  // rxd is asynchronous to pclk: synchronize before any logic uses it.
+  sync_2ff #(.RESET_VAL(1'b1)) u_rxd_sync (
+    .clk(pclk), .rst_n(presetn), .d(rxd), .q(rxd_sync)
+  );
+
+  // Loopback: RX listens to the TX shifter (already synchronous, no
+  // synchronizer needed); the external txd line stays idle.
+  assign rx_in = loopback ? tx_serial : rxd_sync;
+  assign txd   = loopback ? 1'b1      : tx_serial;
 
   uart_rx u_rx (
     .clk(pclk), .rst_n(presetn),
-    .enable, .parity_en, .parity_odd, .baud_div,
-    .rxd_async(rx_line),
+    .enable, .parity_en, .parity_odd, .two_stop, .baud_div,
+    .rx_in,
     .data(rx_data), .valid(rx_valid), .parity_err(rx_parity_err), .frame_err(rx_frame_err)
   );
 

@@ -4,6 +4,7 @@
 // Rules: push when full is ignored; pop when empty is ignored;
 //        push and pop in the same cycle both happen when neither applies.
 // DEPTH must be >= 2 (need not be a power of 2).
+`timescale 1ns/1ps
 module sync_fifo #(
   parameter int WIDTH = 8,
   parameter int DEPTH = 16

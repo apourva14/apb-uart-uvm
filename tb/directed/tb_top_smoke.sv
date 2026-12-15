@@ -195,7 +195,10 @@ module tb_top_smoke;
     @(posedge clk);
     check(dut.rx_valid === 1'b1 && psel && penable, "W1C access coincides with the rx_data event");
     psel <= 0; penable <= 0;
-    expect_reg(INT_STATUS, I_RX_DATA | I_TX_DONE, "rx_data survives simultaneous W1C");
+    apb_read(INT_STATUS, d);
+    check(d[0] === 1'b1, $sformatf("rx_data survives simultaneous W1C (INT_STATUS=%02h)", d));
+    wait_status(TX_BUSY, 1'b0, 20, "TX idle after 77");
+    expect_reg(INT_STATUS, I_RX_DATA | I_TX_DONE, "rx_data and tx_done both set");
     expect_reg(DATA, 32'h77, "byte 77");
     apb_write(INT_STATUS, 32'h1F);
 
