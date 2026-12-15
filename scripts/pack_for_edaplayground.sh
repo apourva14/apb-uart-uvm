@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Flattens the repo into the two files EDA Playground expects.
 # Paste out/design.sv into the left pane and out/testbench.sv into the right.
-# On EDA Playground choose: UVM / OVM = UVM 1.2, a commercial simulator,
+# On EDA Playground choose: Tools & Simulators = Synopsys VCS, UVM / OVM = UVM 1.2,
 # and put "+UVM_TESTNAME=base_test" in Run Options.
 set -euo pipefail
 cd "$(dirname "$0")/.."
